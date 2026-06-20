@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxo/core/theme/app_theme.dart';
+import 'package:fluxo/core/services/cast_service.dart';
 import 'package:fluxo/core/services/sniffer_service.dart';
 import 'package:fluxo/core/services/stream_candidate.dart';
 import 'package:fluxo/features/home/domain/entities/video_entity.dart';
@@ -74,6 +75,47 @@ void main() {
 
     await cubit.close();
   });
+
+  testWidgets('shows every source and casts only the selected one', (
+    tester,
+  ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') {
+        return {'text': 'https://example.test/live'};
+      }
+      return null;
+    });
+    final castService = _CastRecorder();
+    final cubit = HomeCubit(
+      repository: _UnusedRepository(),
+      castService: castService,
+      streamDetector: _Detector([
+        _candidate('one.m3u8'),
+        _candidate('two.m3u8'),
+        _candidate('three.m3u8'),
+      ]),
+      clientExtractor: (_) async => null,
+    );
+
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: cubit,
+        child: MaterialApp(theme: AppTheme.dark(), home: const HomePage()),
+      ),
+    );
+    await tester.tap(find.text('Pegar enlace'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('3 señales encontradas'), findsOneWidget);
+    expect(find.text('Señal 1'), findsOneWidget);
+    expect(find.text('Señal 2'), findsOneWidget);
+    expect(find.text('Señal 3'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('cast-source-1')));
+    expect(castService.loadedUrls, ['https://media.test/two.m3u8']);
+
+    await cubit.close();
+  });
 }
 
 class _UnusedRepository implements VideoRepository {
@@ -82,7 +124,17 @@ class _UnusedRepository implements VideoRepository {
       throw UnimplementedError();
 }
 
+StreamCandidate _candidate(String path) => StreamCandidate(
+      url: 'https://media.test/$path',
+      type: StreamType.hls,
+    );
+
 class _Detector implements StreamDetector {
+  final List<StreamCandidate> candidates;
+
+  _Detector([List<StreamCandidate>? candidates])
+      : candidates = candidates ?? [_candidate('live.m3u8')];
+
   @override
   Future<List<StreamCandidate>> sniffVideos(
     String pageUrl, {
@@ -90,10 +142,21 @@ class _Detector implements StreamDetector {
     Duration quietPeriod = const Duration(seconds: 3),
     int maxCandidates = 12,
   }) async =>
-      const [
-        StreamCandidate(
-          url: 'https://media.test/live.m3u8',
-          type: StreamType.hls,
-        ),
-      ];
+      candidates;
+}
+
+class _CastRecorder extends CastService {
+  final List<String> loadedUrls = [];
+
+  @override
+  Future<void> loadMedia({
+    required String url,
+    String? title,
+    String? subtitle,
+    String? imageUrl,
+    String? contentType = 'video/mp4',
+    bool isLive = false,
+  }) async {
+    loadedUrls.add(url);
+  }
 }

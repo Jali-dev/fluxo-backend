@@ -268,92 +268,95 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildVideoLoadedView(BuildContext context, HomeVideoLoaded state) {
-    final video = state.video;
-    return SingleChildScrollView(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            height: 200,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: Colors.black26,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white24),
-              image: video.thumbnail.isNotEmpty
-                  ? DecorationImage(
-                      image: NetworkImage(video.thumbnail), fit: BoxFit.cover)
-                  : null,
+    final theme = Theme.of(context);
+    final videos = state.videos;
+    return ListView(
+      padding: const EdgeInsets.only(top: 12, bottom: 24),
+      children: [
+        Text(
+          '${videos.length} ${videos.length == 1 ? 'señal encontrada' : 'señales encontradas'}',
+          style: theme.textTheme.titleLarge,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Selecciona una señal para enviarla a tu TV.',
+          style: theme.textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 20),
+        ...videos.asMap().entries.map((entry) {
+          final index = entry.key;
+          final video = entry.value;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: theme.colorScheme.outline),
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            video.title.isEmpty
+                                ? 'Señal ${index + 1}'
+                                : video.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _streamFormat(video.directUrl),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton.icon(
+                      key: ValueKey('cast-source-$index'),
+                      onPressed: () =>
+                          context.read<HomeCubit>().loadVideoToCast(video),
+                      icon: const Icon(Icons.cast_rounded, size: 20),
+                      label: const Text('Enviar'),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            child: video.thumbnail.isEmpty
-                ? const Icon(Icons.movie_creation_outlined,
-                    size: 80, color: Colors.white54)
-                : null,
-          ),
-          const SizedBox(height: 24),
-          Text(
-            video.title.isEmpty ? "Video Detectado" : video.title,
-            style: Theme.of(context)
-                .textTheme
-                .headlineSmall
-                ?.copyWith(fontWeight: FontWeight.bold, color: Colors.white),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          Chip(
-            label: Text(video.type.toUpperCase()),
-            backgroundColor: Colors.blueAccent.withValues(alpha: 0.2),
-            labelStyle: const TextStyle(color: Colors.blueAccent),
-            side: BorderSide.none,
-          ),
-          const SizedBox(height: 32),
-          SizedBox(
-            width: double.infinity,
-            height: 56,
-            child: ElevatedButton.icon(
-              icon: const Icon(Icons.cast_connected),
-              label: const Text("ENVIAR A LA TV",
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF2196F3),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-                elevation: 4,
-              ),
-              onPressed: () => context.read<HomeCubit>().loadVideoToCast(),
-            ),
-          ),
-          const SizedBox(height: 20),
-          const Divider(height: 40, color: Colors.white24),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.stop_circle_outlined,
-                    size: 32, color: Colors.redAccent),
-                onPressed: () => context.read<HomeCubit>().stopCast(),
-                tooltip: "Detener",
-              ),
-              const SizedBox(width: 20),
-              IconButton(
-                icon: const Icon(Icons.play_circle_fill,
-                    size: 48, color: Colors.blue),
-                onPressed: () => context.read<HomeCubit>().playCast(),
-                tooltip: "Reproducir",
-              ),
-              const SizedBox(width: 20),
-              IconButton(
-                icon: const Icon(Icons.pause_circle_outlined,
-                    size: 32, color: Colors.white70),
-                onPressed: () => context.read<HomeCubit>().pauseCast(),
-                tooltip: "Pausar",
-              ),
-            ],
-          ),
-        ],
-      ),
+          );
+        }),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => context.read<HomeCubit>().reset(),
+          icon: const Icon(Icons.add_link_rounded),
+          label: const Text('Analizar otro enlace'),
+        ),
+      ],
     );
+  }
+
+  String _streamFormat(String url) {
+    final lower = url.toLowerCase();
+    if (lower.contains('.m3u8')) return 'HLS · En vivo';
+    if (lower.contains('.mpd')) return 'DASH · En vivo';
+    return 'MP4 · Video';
   }
 
   Widget _buildErrorView(BuildContext context, HomeError state) {
