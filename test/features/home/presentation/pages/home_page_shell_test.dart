@@ -116,6 +116,37 @@ void main() {
 
     await cubit.close();
   });
+
+  testWidgets(
+      'offers the browser only when headless detection needs interaction', (
+    tester,
+  ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') {
+        return {'text': 'https://example.test/requires-play'};
+      }
+      return null;
+    });
+    final cubit = HomeCubit(
+      repository: _UnusedRepository(),
+      streamDetector: _Detector(const []),
+      clientExtractor: (_) async => null,
+    );
+
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: cubit,
+        child: MaterialApp(theme: AppTheme.dark(), home: const HomePage()),
+      ),
+    );
+    expect(find.text('Abrir navegador'), findsNothing);
+    await tester.tap(find.text('Pegar enlace'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Abrir navegador'), findsOneWidget);
+    await cubit.close();
+  });
 }
 
 class _UnusedRepository implements VideoRepository {

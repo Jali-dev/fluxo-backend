@@ -74,6 +74,33 @@ void main() {
     expect(detector.calls, 0);
     await cubit.close();
   });
+
+  test('offers browser fallback only after valid headless detection is empty',
+      () async {
+    final cubit = HomeCubit(
+      repository: _FakeRepository(error: Exception('API unavailable')),
+      streamDetector: _FakeStreamDetector(const []),
+      clientExtractor: (_) async => null,
+    );
+
+    await cubit.onLinkReceived('https://example.test/requires-play');
+
+    final error = cubit.state as HomeError;
+    expect(error.requiresInteraction, isTrue);
+    expect(error.pageUrl, 'https://example.test/requires-play');
+
+    cubit.acceptBrowserResults(const [
+      VideoEntity(
+        title: 'Browser signal',
+        thumbnail: '',
+        directUrl: 'https://media.test/browser.m3u8',
+        type: 'live',
+      ),
+    ]);
+
+    expect((cubit.state as HomeVideoLoaded).videos, hasLength(1));
+    await cubit.close();
+  });
 }
 
 StreamCandidate _candidate(String path, StreamType type) =>

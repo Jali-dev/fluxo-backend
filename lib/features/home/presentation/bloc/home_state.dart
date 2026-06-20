@@ -39,8 +39,15 @@ class HomeSniffing extends HomeState {
 
 class HomeError extends HomeState {
   final String message;
-  const HomeError(this.message);
+  final String? pageUrl;
+  final bool requiresInteraction;
+
+  const HomeError(
+    this.message, {
+    this.pageUrl,
+    this.requiresInteraction = false,
+  });
 
   @override
-  List<Object?> get props => [message];
+  List<Object?> get props => [message, pageUrl, requiresInteraction];
 }
