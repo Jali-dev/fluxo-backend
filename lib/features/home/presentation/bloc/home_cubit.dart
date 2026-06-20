@@ -1,151 +1,169 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxo/core/services/cast_service.dart';
-import 'package:fluxo/core/services/sniffer_service.dart';
 import 'package:fluxo/core/services/facebook_client_extractor.dart';
+import 'package:fluxo/core/services/sniffer_service.dart';
+import 'package:fluxo/core/services/stream_candidate.dart';
 import 'package:fluxo/features/home/domain/entities/video_entity.dart';
 import 'package:fluxo/features/home/domain/repositories/video_repository.dart';
+
 import 'home_state.dart';
+
+typedef ClientVideoExtractor = Future<String?> Function(String pageUrl);
 
 class HomeCubit extends Cubit<HomeState> {
   final VideoRepository repository;
-  final CastService _castService = CastService();
-  final SnifferService _snifferService = SnifferService();
-  final FacebookClientExtractor _clientExtractor = FacebookClientExtractor();
+  final CastService _castService;
+  final StreamDetector _streamDetector;
+  final ClientVideoExtractor _clientExtractor;
 
-  HomeCubit({required this.repository}) : super(HomeInitial());
+  HomeCubit({
+    required this.repository,
+    CastService? castService,
+    StreamDetector? streamDetector,
+    ClientVideoExtractor? clientExtractor,
+  })  : _castService = castService ?? CastService(),
+        _streamDetector = streamDetector ?? SnifferService(),
+        _clientExtractor =
+            clientExtractor ?? FacebookClientExtractor().extractVideoUrl,
+        super(HomeInitial());
 
   String? _lastLink;
   String? get currentLink => _lastLink;
 
   Future<void> onLinkReceived(String link) async {
     _lastLink = link;
+    final pageUrl = _extractUrl(link);
+    if (pageUrl == null) {
+      emit(const HomeError('No se encontró un enlace válido.'));
+      return;
+    }
+
+    final videosByUrl = <String, VideoEntity>{};
+
     try {
       emit(HomeLoading());
-      
-      // Extract URL from text
-      // Extract URL from text
-      // Usamos un regex más simple pero permisivo para capturar la URL completa con parámetros
-      final RegExp urlRegExp = RegExp(
-        r'https?://(?:www\.|(?!www))[a-zA-Z0-9][a-zA-Z0-9-]+[a-zA-Z0-9]\.[^\s]{2,}|www\.[a-zA-Z0-9][a-zA-Z0-9-]+[a-zA-Z0-9]\.[^\s]{2,}|https?://[^\s]+',
-        caseSensitive: false,
-      );
-      
-      String? cleanUrl = urlRegExp.firstMatch(link)?.group(0);
-      
-      // Cleanup cleanup (trailing chars often captured by assertive regexes)
-      if (cleanUrl != null && (cleanUrl.endsWith(".") || cleanUrl.endsWith(")"))) {
-        cleanUrl = cleanUrl.substring(0, cleanUrl.length - 1);
-      }
-      
-      if (cleanUrl == null) {
-        throw Exception("No valid URL found in the shared text");
-      }
-      
-      VideoEntity? video;
-      
-      // 1. Try Standard API Extraction
-      try {
-        video = await repository.extractVideo(cleanUrl);
-      } catch (e) {
-        print("Standard extraction failed: $e. Switching to Fallbacks.");
-      }
+      await _collectRepositoryResult(pageUrl, videosByUrl);
 
-      // 2. Fallback A: Client-Side Extraction (HTML Parsing)
-      if (video == null) {
-         emit(const HomeSniffing("Analizando código fuente de la página..."));
-         try {
-           final String? extractedUrl = await _clientExtractor.extractVideoUrl(cleanUrl);
-           if (extractedUrl != null) {
-              video = VideoEntity(
-                title: "Video Detectado (Nativo)",
-                thumbnail: "", 
-                directUrl: extractedUrl,
-                type: "video",
-              );
-              print("Client Extractor Found URL: $extractedUrl");
-           }
-         } catch (e) {
-           print("Client Extractor failed: $e");
-         }
-      }
+      emit(const HomeSniffing('Analizando el código de la página...'));
+      await _collectClientResult(pageUrl, videosByUrl);
 
-      // 3. Fallback B: Sniffer Mode (WebView) - Last Resort
-      if (video == null) {
-        emit(const HomeSniffing("Buscando señal de video en la web (Modo Sniffer)..."));
-        final String? sniffedUrl = await _snifferService.sniffVideo(cleanUrl);
-        
-        if (sniffedUrl != null) {
-          video = VideoEntity(
-            title: "Video Detectado (Live)",
-            thumbnail: "", // No thumb in sniff mode usually
-            directUrl: sniffedUrl,
-            type: "video",
-          );
-        } else {
-           throw Exception("No se pudo extraer el video con ningún método.");
-        }
-      }
-
-      emit(HomeVideoLoaded(video!));
-      
-      // Auto-load to Cast if connected
-      try {
-        await _castService.loadMedia(
-          url: video.directUrl,
-          title: video.title,
-          imageUrl: video.thumbnail,
-          contentType: video.directUrl.contains('.m3u8') 
-            ? 'application/x-mpegURL' 
-            : (video.directUrl.contains('.mpd') ? 'application/dash+xml' : 'video/mp4'),
+      emit(const HomeSniffing('Detectando señales en segundo plano...'));
+      final candidates = await _streamDetector.sniffVideos(pageUrl);
+      for (var index = 0; index < candidates.length; index++) {
+        final candidate = candidates[index];
+        videosByUrl.putIfAbsent(
+          candidate.url,
+          () => VideoEntity(
+            title: 'Señal ${index + 1}',
+            thumbnail: '',
+            directUrl: candidate.url,
+            type: candidate.type == StreamType.mp4 ? 'recorded' : 'live',
+          ),
         );
-      } catch (e) {
-        print("Auto-cast failed: $e");
       }
-    } catch (e) {
-      emit(HomeError("Error extracting video: $e"));
+
+      if (videosByUrl.isEmpty) {
+        emit(
+          const HomeError(
+            'No se detectaron señales. La página puede requerir interacción.',
+          ),
+        );
+        return;
+      }
+
+      emit(
+        HomeVideoLoaded.fromVideos(
+          List.unmodifiable(videosByUrl.values),
+          pageUrl: pageUrl,
+        ),
+      );
+    } catch (error) {
+      emit(HomeError('No se pudo analizar el enlace: $error'));
     }
   }
 
-  Future<void> stopCast() async {
-    await _castService.stop();
-  }
-
-  Future<void> pauseCast() async {
-    await _castService.pause();
-  }
-
-  Future<void> playCast() async {
-    await _castService.play();
-  }
-
-  Future<void> setVolume(double vol) async {
-    await _castService.setVolume(vol);
-  }
-
-  Future<void> loadVideoToCast() async {
-    final state = this.state;
-    if (state is HomeVideoLoaded) {
-       await _castService.loadMedia(
-          url: state.video.directUrl,
-          title: state.video.title,
-          imageUrl: state.video.thumbnail,
-          contentType: state.video.directUrl.contains('.m3u8') 
-            ? 'application/x-mpegURL' 
-            : (state.video.directUrl.contains('.mpd') ? 'application/dash+xml' : 'video/mp4'),
-       );
+  Future<void> _collectRepositoryResult(
+    String pageUrl,
+    Map<String, VideoEntity> videos,
+  ) async {
+    try {
+      final video = await repository.extractVideo(pageUrl);
+      videos.putIfAbsent(video.directUrl, () => video);
+    } catch (_) {
+      // Headless detection remains available when the remote extractor fails.
     }
   }
+
+  Future<void> _collectClientResult(
+    String pageUrl,
+    Map<String, VideoEntity> videos,
+  ) async {
+    try {
+      final directUrl = await _clientExtractor(pageUrl);
+      if (directUrl == null) return;
+      videos.putIfAbsent(
+        directUrl,
+        () => VideoEntity(
+          title: 'Señal detectada',
+          thumbnail: '',
+          directUrl: directUrl,
+          type: _isLiveUrl(directUrl) ? 'live' : 'recorded',
+        ),
+      );
+    } catch (_) {
+      // Network interception is the final extraction strategy.
+    }
+  }
+
+  Future<void> loadVideoToCast([VideoEntity? selectedVideo]) async {
+    final currentState = state;
+    if (currentState is! HomeVideoLoaded) return;
+
+    final video = selectedVideo ?? currentState.video;
+    await _castService.loadMedia(
+      url: video.directUrl,
+      title: video.title,
+      imageUrl: video.thumbnail,
+      contentType: _contentTypeFor(video.directUrl),
+      isLive: video.type == 'live',
+    );
+  }
+
+  Future<void> stopCast() => _castService.stop();
+  Future<void> pauseCast() => _castService.pause();
+  Future<void> playCast() => _castService.play();
+  Future<void> setVolume(double volume) => _castService.setVolume(volume);
 
   void retry() {
-    if (_lastLink != null) {
-      onLinkReceived(_lastLink!);
-    } else {
+    final link = _lastLink;
+    if (link == null) {
       reset();
+      return;
     }
+    onLinkReceived(link);
   }
 
   void reset() {
     _lastLink = null;
     emit(HomeInitial());
+  }
+
+  static String? _extractUrl(String text) {
+    final match =
+        RegExp(r'https?://[^\s]+', caseSensitive: false).firstMatch(text);
+    if (match == null) return null;
+    return match.group(0)?.replaceFirst(RegExp(r'[.)\],]+$'), '');
+  }
+
+  static bool _isLiveUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('.m3u8') || lower.contains('.mpd');
+  }
+
+  static String _contentTypeFor(String url) {
+    final lower = url.toLowerCase();
+    if (lower.contains('.m3u8')) return 'application/x-mpegURL';
+    if (lower.contains('.mpd')) return 'application/dash+xml';
+    return 'video/mp4';
   }
 }

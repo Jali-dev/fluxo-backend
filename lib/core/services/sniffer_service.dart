@@ -3,9 +3,19 @@ import 'dart:async';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fluxo/core/services/stream_candidate.dart';
 
-class SnifferService {
+abstract class StreamDetector {
+  Future<List<StreamCandidate>> sniffVideos(
+    String pageUrl, {
+    Duration timeout = const Duration(seconds: 25),
+    Duration quietPeriod = const Duration(seconds: 3),
+    int maxCandidates = 12,
+  });
+}
+
+class SnifferService implements StreamDetector {
   HeadlessInAppWebView? _activeWebView;
 
+  @override
   Future<List<StreamCandidate>> sniffVideos(
     String pageUrl, {
     Duration timeout = const Duration(seconds: 25),
