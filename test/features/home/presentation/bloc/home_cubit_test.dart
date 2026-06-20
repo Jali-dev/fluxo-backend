@@ -141,7 +141,7 @@ class _FakeCastService extends CastService {
   final List<String> loadedUrls = [];
 
   @override
-  Future<void> loadMedia({
+  Future<bool> loadMedia({
     required String url,
     String? title,
     String? subtitle,
@@ -150,5 +150,6 @@ class _FakeCastService extends CastService {
     bool isLive = false,
   }) async {
     loadedUrls.add(url);
+    return true;
   }
 }
