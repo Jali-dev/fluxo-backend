@@ -29,6 +29,8 @@ class HomeCubit extends Cubit<HomeState> {
 
   String? _lastLink;
   String? get currentLink => _lastLink;
+  CastState get castState => _castService.currentState;
+  Stream<CastState> get castStates => _castService.states;
 
   Future<void> onLinkReceived(String link) async {
     _lastLink = link;
@@ -150,10 +152,12 @@ class HomeCubit extends Cubit<HomeState> {
     );
   }
 
-  Future<void> stopCast() => _castService.stop();
-  Future<void> pauseCast() => _castService.pause();
-  Future<void> playCast() => _castService.play();
-  Future<void> setVolume(double volume) => _castService.setVolume(volume);
+  Future<bool> showCastSelector() => _castService.showRouteSelector();
+  Future<bool> stopCast() => _castService.stop();
+  Future<bool> pauseCast() => _castService.pause();
+  Future<bool> playCast() => _castService.play();
+  Future<bool> setVolume(double volume) => _castService.setVolume(volume);
+  Future<bool> seekCast(int positionMs) => _castService.seekTo(positionMs);
 
   void retry() {
     final link = _lastLink;

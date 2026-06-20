@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
+import 'package:fluxo/core/services/cast_service.dart';
 import 'package:fluxo/features/home/domain/entities/video_entity.dart';
 import 'package:fluxo/features/home/presentation/bloc/home_cubit.dart';
 import 'package:fluxo/features/home/presentation/bloc/home_state.dart';
+import 'package:fluxo/features/home/presentation/widgets/cast_controls.dart';
 import 'package:fluxo/features/web_caster/screens/web_caster_screen.dart';
 
 class HomePage extends StatefulWidget {
@@ -64,39 +66,48 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildHeader(context),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: BlocBuilder<HomeCubit, HomeState>(
-                  builder: (context, state) {
-                    if (state is HomeInitial) {
-                      return _buildInitialView();
-                    } else if (state is HomeLoading) {
-                      return _buildLoadingView();
-                    } else if (state is HomeSniffing) {
-                      return _buildSniffingView(state);
-                    } else if (state is HomeVideoLoaded) {
-                      return _buildVideoLoadedView(context, state);
-                    } else if (state is HomeError) {
-                      return _buildErrorView(context, state);
-                    }
-                    return const SizedBox.shrink();
-                  },
+    final cubit = context.read<HomeCubit>();
+    return StreamBuilder<CastState>(
+      stream: cubit.castStates,
+      initialData: cubit.castState,
+      builder: (context, snapshot) {
+        final castState = snapshot.data ?? const CastState();
+        return Scaffold(
+          body: SafeArea(
+            child: Column(
+              children: [
+                _buildHeader(context, castState),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: BlocBuilder<HomeCubit, HomeState>(
+                      builder: (context, state) {
+                        if (state is HomeInitial) {
+                          return _buildInitialView();
+                        } else if (state is HomeLoading) {
+                          return _buildLoadingView();
+                        } else if (state is HomeSniffing) {
+                          return _buildSniffingView(state);
+                        } else if (state is HomeVideoLoaded) {
+                          return _buildVideoLoadedView(
+                              context, state, castState);
+                        } else if (state is HomeError) {
+                          return _buildErrorView(context, state);
+                        }
+                        return const SizedBox.shrink();
+                      },
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, CastState castState) {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 12, 16),
@@ -115,10 +126,16 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.cast_rounded),
-            onPressed: () => platform.invokeMethod('showRouteSelector'),
-            tooltip: 'Conectar a TV',
+          TextButton.icon(
+            onPressed: () => context.read<HomeCubit>().showCastSelector(),
+            icon: Icon(
+              castState.isConnected ? Icons.cast_connected : Icons.cast_rounded,
+            ),
+            label: Text(
+              castState.isConnected
+                  ? castState.deviceName ?? 'Conectado'
+                  : 'Conectar',
+            ),
           ),
         ],
       ),
@@ -268,7 +285,11 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildVideoLoadedView(BuildContext context, HomeVideoLoaded state) {
+  Widget _buildVideoLoadedView(
+    BuildContext context,
+    HomeVideoLoaded state,
+    CastState castState,
+  ) {
     final theme = Theme.of(context);
     final videos = state.videos;
     return ListView(
@@ -330,19 +351,31 @@ class _HomePageState extends State<HomePage> {
                         ],
                       ),
                     ),
-                    TextButton.icon(
-                      key: ValueKey('cast-source-$index'),
-                      onPressed: () =>
-                          context.read<HomeCubit>().loadVideoToCast(video),
-                      icon: const Icon(Icons.cast_rounded, size: 20),
-                      label: const Text('Enviar'),
-                    ),
+                    if (castState.isConnected)
+                      TextButton.icon(
+                        key: ValueKey('cast-source-$index'),
+                        onPressed: () =>
+                            context.read<HomeCubit>().loadVideoToCast(video),
+                        icon: const Icon(Icons.cast_rounded, size: 20),
+                        label: const Text('Enviar'),
+                      ),
                   ],
                 ),
               ),
             ),
           );
         }),
+        if (castState.canControl) ...[
+          const SizedBox(height: 8),
+          CastControls(
+            state: castState,
+            onPlay: context.read<HomeCubit>().playCast,
+            onPause: context.read<HomeCubit>().pauseCast,
+            onStop: context.read<HomeCubit>().stopCast,
+            onVolume: context.read<HomeCubit>().setVolume,
+            onSeek: context.read<HomeCubit>().seekCast,
+          ),
+        ],
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: () => context.read<HomeCubit>().reset(),
