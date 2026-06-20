@@ -64,8 +64,10 @@ class HomeCubit extends Cubit<HomeState> {
 
       if (videosByUrl.isEmpty) {
         emit(
-          const HomeError(
+          HomeError(
             'No se detectaron señales. La página puede requerir interacción.',
+            pageUrl: pageUrl,
+            requiresInteraction: true,
           ),
         );
         return;
@@ -126,6 +128,25 @@ class HomeCubit extends Cubit<HomeState> {
       imageUrl: video.thumbnail,
       contentType: _contentTypeFor(video.directUrl),
       isLive: video.type == 'live',
+    );
+  }
+
+  void acceptBrowserResults(List<VideoEntity> videos) {
+    if (videos.isEmpty) return;
+
+    final currentState = state;
+    final pageUrl = currentState is HomeError
+        ? currentState.pageUrl ?? ''
+        : _extractUrl(_lastLink ?? '') ?? '';
+    final uniqueVideos = <String, VideoEntity>{
+      for (final video in videos) video.directUrl: video,
+    };
+
+    emit(
+      HomeVideoLoaded.fromVideos(
+        List.unmodifiable(uniqueVideos.values),
+        pageUrl: pageUrl,
+      ),
     );
   }
 

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fluxo/core/services/cast_service.dart';
+import 'package:fluxo/features/home/domain/entities/video_entity.dart';
 import 'package:fluxo/injection_container.dart';
 import 'package:fluxo/core/constants/supported_video_formats.dart';
 import 'dart:collection';
@@ -107,7 +108,9 @@ class _WebCasterScreenState extends State<WebCasterScreen> {
           PopupMenuButton<String>(
             onSelected: (value) {
               if (value == 'scan') _manualScan();
-              if (value == 'clear') setState(() { _detectedVideos.clear(); _analyzedUrls.clear(); });
+              if (value == 'clear') {
+                setState(() { _detectedVideos.clear(); _analyzedUrls.clear(); });
+              }
             },
             itemBuilder: (BuildContext context) {
               return [
@@ -135,13 +138,17 @@ class _WebCasterScreenState extends State<WebCasterScreen> {
                 IconButton(
                   icon: const Icon(Icons.arrow_back, size: 20),
                   onPressed: () async {
-                    if (await _webViewController?.canGoBack() ?? false) _webViewController?.goBack();
+                    if (await _webViewController?.canGoBack() ?? false) {
+                      _webViewController?.goBack();
+                    }
                   },
                 ),
                 IconButton(
                   icon: const Icon(Icons.arrow_forward, size: 20),
                   onPressed: () async {
-                    if (await _webViewController?.canGoForward() ?? false) _webViewController?.goForward();
+                    if (await _webViewController?.canGoForward() ?? false) {
+                      _webViewController?.goForward();
+                    }
                   },
                 ),
                 Expanded(
@@ -155,7 +162,9 @@ class _WebCasterScreenState extends State<WebCasterScreen> {
                     ),
                     onSubmitted: (value) {
                       var url = value.trim();
-                      if (!url.startsWith("http")) url = "https://$url";
+                      if (!url.startsWith("http")) {
+                        url = "https://$url";
+                      }
                       _webViewController?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
                     },
                   ),
@@ -164,7 +173,9 @@ class _WebCasterScreenState extends State<WebCasterScreen> {
                   icon: const Icon(Icons.search),
                   onPressed: () {
                      var url = _urlController.text.trim();
-                     if (!url.startsWith("http")) url = "https://$url";
+                     if (!url.startsWith("http")) {
+                       url = "https://$url";
+                     }
                      _webViewController?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
                   },
                 ),
@@ -233,7 +244,17 @@ class _WebCasterScreenState extends State<WebCasterScreen> {
                   onLoadStop: (controller, url) async {
                     _urlController.text = url.toString();
                     String? title = await controller.getTitle();
-                    if (title != null) _pageTitle = title;
+                    if (title != null) {
+                      _pageTitle = title;
+                    }
+                    if (mounted) {
+                      setState(() => _progress = 1);
+                    }
+                  },
+                  onProgressChanged: (_, progress) {
+                    if (mounted) {
+                      setState(() => _progress = progress / 100);
+                    }
                   },
                   shouldInterceptRequest: (controller, request) async {
                     // Mantener intercepción pasiva por si acaso
@@ -376,8 +397,8 @@ class _WebCasterScreenState extends State<WebCasterScreen> {
     }
   }
 
-  void _showVideoList() {
-    showModalBottomSheet(
+  Future<void> _showVideoList() async {
+    final videos = await showModalBottomSheet<List<VideoEntity>>(
       context: context,
       backgroundColor: const Color(0xFF1E1E1E),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
@@ -391,9 +412,22 @@ class _WebCasterScreenState extends State<WebCasterScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text("Lista de Videos (${_detectedVideos.length})", 
+                  Expanded(child: Text("Lista de Videos (${_detectedVideos.length})",
                     style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)
-                  ),
+                  )),
+                  if (_detectedVideos.isNotEmpty)
+                    TextButton(
+                      onPressed: () => Navigator.pop(
+                        context,
+                        _detectedVideos.map((video) => VideoEntity(
+                          title: video.title,
+                          thumbnail: '',
+                          directUrl: video.url,
+                          type: video.type == 'mp4' ? 'recorded' : 'live',
+                        )).toList(growable: false),
+                      ),
+                      child: const Text('Usar en Inicio'),
+                    ),
                   IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context))
                 ],
               ),
@@ -424,7 +458,7 @@ class _WebCasterScreenState extends State<WebCasterScreen> {
                               children: [
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(color: Colors.blueAccent.withOpacity(0.3), borderRadius: BorderRadius.circular(4)),
+                                  decoration: BoxDecoration(color: Colors.blueAccent.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(4)),
                                   child: Text(video.type.toUpperCase(), style: const TextStyle(color: Colors.blueAccent, fontSize: 10, fontWeight: FontWeight.bold)),
                                 ),
                                 if (video.resolution.isNotEmpty) ...[
@@ -451,6 +485,8 @@ class _WebCasterScreenState extends State<WebCasterScreen> {
         );
       },
     );
+    if (!mounted || videos == null || videos.isEmpty) return;
+    Navigator.pop(context, videos);
   }
 
   Future<void> _castVideo(VideoSource video) async {

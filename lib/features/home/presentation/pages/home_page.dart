@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
+import 'package:fluxo/features/home/domain/entities/video_entity.dart';
 import 'package:fluxo/features/home/presentation/bloc/home_cubit.dart';
 import 'package:fluxo/features/home/presentation/bloc/home_state.dart';
 import 'package:fluxo/features/web_caster/screens/web_caster_screen.dart';
@@ -359,38 +360,55 @@ class _HomePageState extends State<HomePage> {
     return 'MP4 · Video';
   }
 
+  Future<void> _openBrowserFallback(HomeError state) async {
+    final pageUrl = state.pageUrl;
+    if (pageUrl == null) return;
+
+    final videos = await Navigator.push<List<VideoEntity>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => WebCasterScreen(initialUrl: pageUrl),
+      ),
+    );
+    if (!mounted || videos == null || videos.isEmpty) return;
+    context.read<HomeCubit>().acceptBrowserResults(videos);
+  }
+
   Widget _buildErrorView(BuildContext context, HomeError state) {
+    final theme = Theme.of(context);
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.error_outline, size: 64, color: Colors.red),
+          Icon(
+            state.requiresInteraction
+                ? Icons.touch_app_rounded
+                : Icons.error_outline_rounded,
+            size: 56,
+            color: state.requiresInteraction
+                ? theme.colorScheme.primary
+                : theme.colorScheme.error,
+          ),
           const SizedBox(height: 16),
           Text(
             state.message,
-            style: const TextStyle(color: Colors.red),
+            style: theme.textTheme.bodyMedium,
             textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 20),
-          ElevatedButton(
+          const SizedBox(height: 24),
+          FilledButton.icon(
             onPressed: () => context.read<HomeCubit>().retry(),
-            child: const Text('Intentar de nuevo'),
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Intentar de nuevo'),
           ),
-          const SizedBox(height: 12),
-          TextButton.icon(
-            icon: const Icon(Icons.open_in_browser, color: Colors.blueAccent),
-            label: const Text('Probar Navegador Web',
-                style: TextStyle(color: Colors.blueAccent)),
-            onPressed: () {
-              final link = context.read<HomeCubit>().currentLink;
-              Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => WebCasterScreen(
-                          initialUrl: link ??
-                              "https://librefutboltv.su/home/directv-sports/")));
-            },
-          )
+          if (state.requiresInteraction && state.pageUrl != null) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.open_in_browser_rounded),
+              label: const Text('Abrir navegador'),
+              onPressed: () => _openBrowserFallback(state),
+            ),
+          ],
         ],
       ),
     );
