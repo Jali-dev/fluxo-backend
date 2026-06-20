@@ -10,9 +10,11 @@ import io.flutter.plugin.common.MethodChannel
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadOptions
 import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManager
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
 import androidx.mediarouter.app.MediaRouteChooserDialogFragment
 import androidx.mediarouter.app.MediaRouteControllerDialogFragment
@@ -23,16 +25,28 @@ import com.google.android.gms.cast.CastMediaControlIntent
 class MainActivity: FlutterFragmentActivity() {
     private val CHANNEL = "com.fluxo.fluxo/cast"
     private var castContext: CastContext? = null
+    private var castChannel: MethodChannel? = null
+    private var observedMediaClient: RemoteMediaClient? = null
+
+    private val mediaClientCallback = object : RemoteMediaClient.Callback() {
+        override fun onStatusUpdated() = emitCastState()
+        override fun onMetadataUpdated() = emitCastState()
+    }
+    private val progressListener = RemoteMediaClient.ProgressListener { _, _ -> emitCastState() }
 
     private val sessionManagerListener = object : com.google.android.gms.cast.framework.SessionManagerListener<CastSession> {
         override fun onSessionStarted(session: CastSession, sessionId: String) {
             startCastService()
+            attachRemoteMediaClient()
         }
         override fun onSessionEnded(session: CastSession, error: Int) {
+            detachRemoteMediaClient()
             stopCastService()
+            emitCastState()
         }
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
             startCastService()
+            attachRemoteMediaClient()
         }
         override fun onSessionStarting(session: CastSession) {}
         override fun onSessionEnding(session: CastSession) {}
@@ -77,6 +91,7 @@ class MainActivity: FlutterFragmentActivity() {
         super.onResume()
         try {
             castContext?.sessionManager?.addSessionManagerListener(sessionManagerListener, CastSession::class.java)
+            attachRemoteMediaClient()
         } catch (e: Exception) {
             android.util.Log.e("FluxoCast", "Error adding session listener", e)
         }
@@ -86,6 +101,7 @@ class MainActivity: FlutterFragmentActivity() {
         super.onPause()
         try {
             castContext?.sessionManager?.removeSessionManagerListener(sessionManagerListener, CastSession::class.java)
+            detachRemoteMediaClient()
         } catch (e: Exception) {
             android.util.Log.e("FluxoCast", "Error removing session listener", e)
         }
@@ -111,7 +127,8 @@ class MainActivity: FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         flutterEngineInstance = flutterEngine
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+        castChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        castChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getInitialLink" -> {
                     result.success(pendingSharedUrl)
@@ -120,12 +137,14 @@ class MainActivity: FlutterFragmentActivity() {
                 "initCast" -> {
                     try {
                         castContext = CastContext.getSharedInstance(this)
+                        attachRemoteMediaClient()
                         result.success(true)
                     } catch (e: Exception) {
                         Log.e("FluxoCast", "Init failed", e)
                         result.error("INIT_ERROR", e.message, null)
                     }
                 }
+                "getCastState" -> result.success(currentCastState())
                 "loadMedia" -> {
                     val url = call.argument<String>("url")
                     val title = call.argument<String>("title")
@@ -135,26 +154,34 @@ class MainActivity: FlutterFragmentActivity() {
                     val isLive = call.argument<Boolean>("isLive") ?: false
 
                     if (url != null) {
-                        loadMedia(url, title, subtitle, imageUrl, contentType, isLive)
-                        result.success(true)
+                        result.success(loadMedia(url, title, subtitle, imageUrl, contentType, isLive))
                     } else {
                         result.error("INVALID_ARGS", "URL is required", null)
                     }
                 }
                 "play" -> {
-                    getRemoteMediaClient()?.play()
-                    result.success(true)
+                    val client = getRemoteMediaClient()
+                    if (client == null) result.success(false) else {
+                        client.play()
+                        result.success(true)
+                    }
                 }
                 "pause" -> {
-                    getRemoteMediaClient()?.pause()
-                    result.success(true)
+                    val client = getRemoteMediaClient()
+                    if (client == null) result.success(false) else {
+                        client.pause()
+                        result.success(true)
+                    }
                 }
                 "stop" -> {
-                    getRemoteMediaClient()?.stop()
-                    result.success(true)
+                    val client = getRemoteMediaClient()
+                    if (client == null) result.success(false) else {
+                        client.stop()
+                        result.success(true)
+                    }
                 }
                 "seek" -> {
-                    val position = call.argument<Int>("position")?.toLong() ?: 0L
+                    val position = call.argument<Number>("position")?.toLong() ?: 0L
                     val mediaClient = getRemoteMediaClient()
                     if (mediaClient != null) {
                         val options = com.google.android.gms.cast.MediaSeekOptions.Builder()
@@ -169,8 +196,12 @@ class MainActivity: FlutterFragmentActivity() {
                 "setVolume" -> {
                     val volume = call.argument<Double>("volume") ?: 0.5
                     try {
-                        castContext?.sessionManager?.currentCastSession?.volume = volume
-                        result.success(true)
+                        val session = castContext?.sessionManager?.currentCastSession
+                        if (session == null || !session.isConnected) result.success(false) else {
+                            session.volume = volume.coerceIn(0.0, 1.0)
+                            emitCastState()
+                            result.success(true)
+                        }
                     } catch (e: Exception) {
                         result.error("VOLUME_ERROR", e.message, null)
                     }
@@ -207,6 +238,51 @@ class MainActivity: FlutterFragmentActivity() {
         }
     }
 
+    private fun attachRemoteMediaClient() {
+        val client = getRemoteMediaClient()
+        if (client === observedMediaClient) {
+            emitCastState()
+            return
+        }
+        detachRemoteMediaClient()
+        observedMediaClient = client
+        client?.registerCallback(mediaClientCallback)
+        client?.addProgressListener(progressListener, 1000L)
+        emitCastState()
+    }
+
+    private fun detachRemoteMediaClient() {
+        observedMediaClient?.unregisterCallback(mediaClientCallback)
+        observedMediaClient?.removeProgressListener(progressListener)
+        observedMediaClient = null
+    }
+
+    private fun currentCastState(): Map<String, Any?> {
+        val session = castContext?.sessionManager?.currentCastSession
+        val client = session?.remoteMediaClient
+        val connected = session?.isConnected == true
+        val playerState = when (client?.playerState) {
+            MediaStatus.PLAYER_STATE_BUFFERING -> "buffering"
+            MediaStatus.PLAYER_STATE_PLAYING -> "playing"
+            MediaStatus.PLAYER_STATE_PAUSED -> "paused"
+            MediaStatus.PLAYER_STATE_IDLE -> "idle"
+            else -> "unknown"
+        }
+        return mapOf(
+            "connected" to connected,
+            "deviceName" to session?.castDevice?.friendlyName,
+            "playerState" to playerState,
+            "positionMs" to (client?.approximateStreamPosition ?: 0L),
+            "durationMs" to (client?.streamDuration ?: 0L),
+            "volume" to (session?.volume ?: 0.0),
+            "isLive" to (client?.mediaInfo?.streamType == MediaInfo.STREAM_TYPE_LIVE),
+        )
+    }
+
+    private fun emitCastState() {
+        castChannel?.invokeMethod("onCastStateChanged", currentCastState())
+    }
+
     private fun getRemoteMediaClient(): com.google.android.gms.cast.framework.media.RemoteMediaClient? {
          if (castContext == null) {
              castContext = CastContext.getSharedInstance(this)
@@ -214,7 +290,7 @@ class MainActivity: FlutterFragmentActivity() {
         return castContext?.sessionManager?.currentCastSession?.remoteMediaClient
     }
 
-    private fun loadMedia(url: String, title: String?, subtitle: String?, imageUrl: String?, contentType: String?, isLive: Boolean) {
+    private fun loadMedia(url: String, title: String?, subtitle: String?, imageUrl: String?, contentType: String?, isLive: Boolean): Boolean {
         if (castContext == null) {
              castContext = CastContext.getSharedInstance(this)
         }
@@ -222,7 +298,7 @@ class MainActivity: FlutterFragmentActivity() {
         val session = castContext?.sessionManager?.currentCastSession
         if (session == null || !session.isConnected) {
             Log.w("FluxoCast", "No active Cast session")
-            return
+            return false
         }
 
         val meta = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE)
@@ -248,5 +324,7 @@ class MainActivity: FlutterFragmentActivity() {
             
         val remoteMediaClient = session.remoteMediaClient
         remoteMediaClient?.load(mediaInfo, options)
+        attachRemoteMediaClient()
+        return remoteMediaClient != null
     }
 }

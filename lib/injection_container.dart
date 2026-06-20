@@ -47,4 +47,6 @@ Future<void> init() async {
     );
     return Dio(options);
   });
+
+  await sl<CastService>().init();
 }
