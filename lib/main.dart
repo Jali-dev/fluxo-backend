@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fluxo/core/theme/app_theme.dart';
 import 'package:fluxo/features/home/presentation/pages/home_page.dart';
 import 'injection_container.dart' as di;
 import 'features/home/presentation/bloc/home_cubit.dart';
@@ -21,10 +22,8 @@ class FluxoApp extends StatelessWidget {
       ],
       child: MaterialApp(
         title: 'Fluxo',
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: Colors.blueAccent, brightness: Brightness.dark),
-          useMaterial3: true,
-        ),
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.dark(),
         home: const HomePage(),
       ),
     );
