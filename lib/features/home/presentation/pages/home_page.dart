@@ -14,7 +14,6 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   static const platform = MethodChannel('com.fluxo.fluxo/cast');
-  final TextEditingController _linkController = TextEditingController();
 
   @override
   void initState() {
@@ -28,12 +27,6 @@ class _HomePageState extends State<HomePage> {
         }
       }
     });
-  }
-
-  @override
-  void dispose() {
-    _linkController.dispose();
-    super.dispose();
   }
 
   Future<void> _checkInitialLink() async {
@@ -53,14 +46,19 @@ class _HomePageState extends State<HomePage> {
     context.read<HomeCubit>().onLinkReceived(link);
   }
 
-  void _navigateToBrowser() {
-    String url = _linkController.text.trim();
-    if (url.isEmpty) return;
-    if (!url.startsWith("http")) {
-      url = "https://$url";
+  Future<void> _detectFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+
+    final text = data?.text?.trim();
+    if (text == null || text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No hay un enlace en el portapapeles.')),
+      );
+      return;
     }
-    Navigator.push(context,
-        MaterialPageRoute(builder: (_) => WebCasterScreen(initialUrl: url)));
+
+    _processLink(text);
   }
 
   @override
@@ -127,101 +125,143 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildInitialView() {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        // Search Bar Container with Gradient Border
-        Container(
-          padding: const EdgeInsets.all(2), // Border width
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(30),
-            gradient: const LinearGradient(colors: [
-              Colors.red,
-              Colors.yellow,
-              Colors.green,
-              Colors.blue,
-              Colors.purple
-            ]),
+    final theme = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Semantics(
+                  button: true,
+                  label: 'Detectar señales desde el portapapeles',
+                  child: Material(
+                    color: Colors.white,
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: _detectFromClipboard,
+                      child: const SizedBox.square(
+                        dimension: 168,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Positioned(
+                              right: 28,
+                              top: 28,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: Color(0xFF73D6C4),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: SizedBox.square(dimension: 8),
+                              ),
+                            ),
+                            Icon(
+                              Icons.play_arrow_rounded,
+                              size: 64,
+                              color: Color(0xFF0D1418),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 32),
+                Text(
+                  'Detectar señales',
+                  style: theme.textTheme.headlineMedium,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Copia el enlace de la página. Fluxo buscará las señales '
+                  'sin abrir el navegador.',
+                  style: theme.textTheme.bodyMedium,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 28),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _detectFromClipboard,
+                    icon: const Icon(Icons.link_rounded),
+                    label: const Text('Pegar enlace'),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'También puedes compartir un enlace directamente con Fluxo.',
+                  style: theme.textTheme.bodyMedium,
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
           ),
-          child: Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFF1E1E1E),
-              borderRadius: BorderRadius.circular(28),
-            ),
-            child: TextField(
-              controller: _linkController,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
-                hintText: "Pega tu enlace aquí...",
-                hintStyle: TextStyle(color: Colors.white54),
-                prefixIcon: Icon(Icons.search, color: Colors.white54),
-                border: InputBorder.none,
-                contentPadding:
-                    EdgeInsets.symmetric(horizontal: 20, vertical: 15),
-              ),
-              onSubmitted: (_) => _navigateToBrowser(),
-            ),
-          ),
-        ),
-        const SizedBox(height: 24),
-
-        // Play Button
-        SizedBox(
-          width: double.infinity,
-          height: 55,
-          child: ElevatedButton.icon(
-            icon: const Icon(Icons.play_arrow, color: Colors.white),
-            label: const Text(
-              "REPRODUCIR",
-              style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 1),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF536DFE), // Blue-ish purple
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(30)),
-              elevation: 8,
-              shadowColor: const Color(0xFF536DFE).withValues(alpha: 0.5),
-            ),
-            onPressed: _navigateToBrowser,
-          ),
-        ),
-
-        const SizedBox(height: 32),
-        const Text(
-          'Comparte un enlace de Facebook con Fluxo para comenzar.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: Colors.white54, fontSize: 14),
-        ),
-      ],
+        );
+      },
     );
   }
 
   Widget _buildLoadingView() {
-    return const Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          CircularProgressIndicator(color: Colors.blueAccent),
-          SizedBox(height: 16),
-          Text('Extrayendo video...', style: TextStyle(color: Colors.white70)),
-        ],
-      ),
+    return _buildDetectionStatus(
+      title: 'Preparando análisis',
+      message: 'Validando el enlace compartido...',
     );
   }
 
   Widget _buildSniffingView(HomeSniffing state) {
+    return _buildDetectionStatus(
+      title: 'Detectando señales',
+      message: state.message,
+    );
+  }
+
+  Widget _buildDetectionStatus({
+    required String title,
+    required String message,
+  }) {
+    final theme = Theme.of(context);
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const CircularProgressIndicator(color: Colors.orange),
-          const SizedBox(height: 16),
-          Text(state.message, style: const TextStyle(color: Colors.orange)),
+          SizedBox.square(
+            dimension: 152,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                ...[48.0, 88.0, 128.0].map(
+                  (size) => Container(
+                    width: size,
+                    height: size,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: theme.colorScheme.outlineVariant,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox.square(
+                  dimension: 72,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const Icon(Icons.radar_rounded, color: Colors.white),
+              ],
+            ),
+          ),
+          const SizedBox(height: 32),
+          Text(title, style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
-          const Text("Activando modo 'Sniffer' invisible...",
-              style: TextStyle(fontSize: 12, color: Colors.grey)),
+          Text(
+            message,
+            style: theme.textTheme.bodyMedium,
+            textAlign: TextAlign.center,
+          ),
         ],
       ),
     );
